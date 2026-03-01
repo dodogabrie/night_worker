@@ -57,8 +57,8 @@ def integration_dirs(tmp_path: Path) -> dict[str, Path]:
     """Set up all dirs needed by start_job."""
     dirs = {
         "script_dir": tmp_path / "script",
-        "nc_output": tmp_path / "nc" / "output",
-        "nc_logs": tmp_path / "nc" / "logs",
+        "output": tmp_path / "sync" / "output",
+        "live_logs": tmp_path / "sync" / "logs",
         "state": tmp_path / ".state",
         "work": tmp_path / "work",
         "log": tmp_path / "logs",
@@ -106,32 +106,35 @@ class TestStartJobSuccess:
 
         start_job(
             script_dir=d["script_dir"],
-            nc_output_dir=d["nc_output"],
+            output_dir=d["output"],
             task_prompt_file=d["task_prompt"],
             state_dir=d["state"],
             job_id=job_id,
             zip_path=d["zip"],
             work_dir=d["work"],
             log_dir=d["log"],
-            nc_log_dir=d["nc_logs"],
+            live_log_dir=d["live_logs"],
             log_sync_seconds=0,
             keep_work_dir="on_failure",
+            post_sync_hook_cmd="",
+            post_sync_hook_timeout_seconds=30,
+            keep_failed_marker=True,
         )
 
-        # Combined log synced to nc_log_dir
-        nc_log = d["nc_logs"] / f"{job_id}.log"
-        assert nc_log.exists()
-        log_content = nc_log.read_text()
+        # Combined log synced to live_log_dir
+        live_log = d["live_logs"] / f"{job_id}.log"
+        assert live_log.exists()
+        log_content = live_log.read_text()
         assert "Iteration 1" in log_content
         assert "iteration 1 output" in log_content
 
         # Status file written
-        nc_status = d["nc_logs"] / f"{job_id}.status"
-        assert nc_status.exists()
-        assert "done" in nc_status.read_text()
+        live_status = d["live_logs"] / f"{job_id}.status"
+        assert live_status.exists()
+        assert "done" in live_status.read_text()
 
         # Output zip synced
-        assert (d["nc_output"] / f"{job_id}_v1.zip").exists()
+        assert (d["output"] / f"{job_id}_v1.zip").exists()
 
         # State markers: running removed, done created
         assert not (d["state"] / "running" / job_id).exists()
@@ -163,16 +166,19 @@ class TestStartJobFailure:
 
         start_job(
             script_dir=d["script_dir"],
-            nc_output_dir=d["nc_output"],
+            output_dir=d["output"],
             task_prompt_file=d["task_prompt"],
             state_dir=d["state"],
             job_id=job_id,
             zip_path=d["zip"],
             work_dir=d["work"],
             log_dir=d["log"],
-            nc_log_dir=d["nc_logs"],
+            live_log_dir=d["live_logs"],
             log_sync_seconds=0,
             keep_work_dir="on_failure",
+            post_sync_hook_cmd="",
+            post_sync_hook_timeout_seconds=30,
+            keep_failed_marker=True,
         )
 
         # State markers: running removed, failed created
@@ -181,9 +187,9 @@ class TestStartJobFailure:
         assert (d["state"] / "failed" / job_id).exists()
 
         # Status file indicates failure
-        nc_status = d["nc_logs"] / f"{job_id}.status"
-        assert nc_status.exists()
-        assert "failed" in nc_status.read_text()
+        live_status = d["live_logs"] / f"{job_id}.status"
+        assert live_status.exists()
+        assert "failed" in live_status.read_text()
 
         # Work dir kept (on_failure mode + failure)
         assert (d["work"] / job_id).exists()
@@ -207,16 +213,19 @@ class TestStartJobKeepAlways:
 
         start_job(
             script_dir=d["script_dir"],
-            nc_output_dir=d["nc_output"],
+            output_dir=d["output"],
             task_prompt_file=d["task_prompt"],
             state_dir=d["state"],
             job_id=job_id,
             zip_path=d["zip"],
             work_dir=d["work"],
             log_dir=d["log"],
-            nc_log_dir=d["nc_logs"],
+            live_log_dir=d["live_logs"],
             log_sync_seconds=0,
             keep_work_dir="always",
+            post_sync_hook_cmd="",
+            post_sync_hook_timeout_seconds=30,
+            keep_failed_marker=True,
         )
 
         # Work dir kept even on success
@@ -224,16 +233,16 @@ class TestStartJobKeepAlways:
         assert (d["state"] / "done" / job_id).exists()
 
 
-class TestStartJobNoNcLogDir:
+class TestStartJobNoLiveLogDir:
     @patch("time.sleep")
     @patch("subprocess.Popen")
-    def test_no_nc_log_dir(
+    def test_no_live_log_dir(
         self,
         mock_popen: MagicMock,
         mock_sleep: MagicMock,
         integration_dirs: dict[str, Path],
     ) -> None:
-        """start_job works fine when nc_log_dir is None."""
+        """start_job works fine when live_log_dir is None."""
         d = integration_dirs
         job_id = "testjob"
 
@@ -243,16 +252,19 @@ class TestStartJobNoNcLogDir:
 
         start_job(
             script_dir=d["script_dir"],
-            nc_output_dir=d["nc_output"],
+            output_dir=d["output"],
             task_prompt_file=d["task_prompt"],
             state_dir=d["state"],
             job_id=job_id,
             zip_path=d["zip"],
             work_dir=d["work"],
             log_dir=d["log"],
-            nc_log_dir=None,
+            live_log_dir=None,
             log_sync_seconds=0,
             keep_work_dir="on_failure",
+            post_sync_hook_cmd="",
+            post_sync_hook_timeout_seconds=30,
+            keep_failed_marker=True,
         )
 
         assert (d["state"] / "done" / job_id).exists()

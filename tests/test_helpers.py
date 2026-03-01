@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from ralph_loop import _format_elapsed, atomic_copy, write_nc_status, _cleanup_work_dir
+from ralph_loop import _format_elapsed, atomic_copy, write_live_status, _cleanup_work_dir
 
 
 # ---------------------------------------------------------------------------
@@ -70,24 +70,24 @@ def test_atomic_copy_overwrites(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# write_nc_status
+# write_live_status
 # ---------------------------------------------------------------------------
 
 
-def test_write_nc_status(tmp_path: Path) -> None:
+def test_write_live_status(tmp_path: Path) -> None:
     status_path = tmp_path / "logs" / "job1.status"
 
-    write_nc_status(status_path, "running", "iter 3/8 | elapsed 2m00s")
+    write_live_status(status_path, "running", "iter 3/8 | elapsed 2m00s")
 
     assert status_path.exists()
     content = status_path.read_text()
     assert content == "running | iter 3/8 | elapsed 2m00s\n"
 
 
-def test_write_nc_status_creates_parent(tmp_path: Path) -> None:
+def test_write_live_status_creates_parent(tmp_path: Path) -> None:
     status_path = tmp_path / "deep" / "nested" / "job1.status"
 
-    write_nc_status(status_path, "done", "8 iterations, 1h02m")
+    write_live_status(status_path, "done", "8 iterations, 1h02m")
 
     assert status_path.read_text() == "done | 8 iterations, 1h02m\n"
 

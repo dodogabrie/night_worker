@@ -290,19 +290,19 @@ def atomic_copy(src: Path, dst: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Nextcloud sync helpers
+# Output sync helpers
 # ---------------------------------------------------------------------------
 
 
 def sync_iter_logs(
     work_logs_dir: Path,
-    nc_log_path: Path,
+    live_log_path: Path,
     synced_offsets: dict[str, int],
     jlog: logging.Logger,
 ) -> None:
     """
     Scan WORK_DIR/<job_id>/tmp/logs/ for iter-N.log files.
-    Build/append to a combined rolling log at nc_log_path.
+    Build/append to a combined rolling log at live_log_path.
     Track bytes already synced per file to avoid re-reading.
     """
     if not work_logs_dir.is_dir():
@@ -312,9 +312,9 @@ def sync_iter_logs(
     if not iter_files:
         return
 
-    nc_log_path.parent.mkdir(parents=True, exist_ok=True)
+    live_log_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with nc_log_path.open("a", encoding="utf-8") as combined:
+    with live_log_path.open("a", encoding="utf-8") as combined:
         for iter_file in iter_files:
             fname = iter_file.name
             offset = synced_offsets.get(fname, 0)
@@ -347,26 +347,26 @@ def sync_iter_logs(
 
             synced_offsets[fname] = size
 
-    jlog.debug("[sync] synced iteration logs to %s", nc_log_path)
+    jlog.debug("[sync] synced iteration logs to %s", live_log_path)
 
 
-def write_nc_status(
-    nc_status_path: Path,
+def write_live_status(
+    live_status_path: Path,
     state: str,
     detail: str,
 ) -> None:
-    """Write a one-liner status file to Nextcloud."""
-    nc_status_path.parent.mkdir(parents=True, exist_ok=True)
-    nc_status_path.write_text(f"{state} | {detail}\n", encoding="utf-8")
+    """Write a one-liner status file."""
+    live_status_path.parent.mkdir(parents=True, exist_ok=True)
+    live_status_path.write_text(f"{state} | {detail}\n", encoding="utf-8")
 
 
 def sync_output_zips(
     local_output_dir: Path,
-    nc_output_dir: Path,
+    output_dir: Path,
     synced_zips: set[str],
     jlog: logging.Logger,
 ) -> None:
-    """Copy new .zip files (not .partial.zip) from local output to Nextcloud."""
+    """Copy new .zip files (not .partial.zip) from local output to output dir."""
     if not local_output_dir.is_dir():
         return
     for zp in local_output_dir.iterdir():
@@ -377,24 +377,24 @@ def sync_output_zips(
         if zp.name in synced_zips:
             continue
         try:
-            atomic_copy(zp, nc_output_dir / zp.name)
+            atomic_copy(zp, output_dir / zp.name)
             synced_zips.add(zp.name)
-            jlog.info("[sync] copied output %s to Nextcloud", zp.name)
+            jlog.info("[sync] copied output %s to output dir", zp.name)
         except OSError as e:
             jlog.warning("[sync] failed to copy %s: %s", zp.name, e)
 
 
 def sync_output_status_files(
     local_output_dir: Path,
-    nc_output_dir: Path,
+    output_dir: Path,
     jlog: logging.Logger,
 ) -> None:
-    """Copy .status files from local output to Nextcloud."""
+    """Copy .status files from local output to output dir."""
     if not local_output_dir.is_dir():
         return
     for sf in local_output_dir.glob("*.status"):
         try:
-            atomic_copy(sf, nc_output_dir / sf.name)
+            atomic_copy(sf, output_dir / sf.name)
         except OSError as e:
             jlog.warning("[sync] failed to copy status %s: %s", sf.name, e)
 
@@ -404,21 +404,21 @@ def run_post_sync_hook(
     timeout_seconds: int,
     *,
     job_id: str,
-    nc_output_dir: Path,
-    nc_log_dir: Path | None,
+    output_dir: Path,
+    live_log_dir: Path | None,
     jlog: logging.Logger,
 ) -> None:
     """
     Optionally run a post-sync hook command after each job.
-    Useful for external indexers (e.g., Nextcloud occ files:scan).
+    Useful for external indexers or custom post-processing.
     """
     if not command:
         return
 
     env = os.environ.copy()
     env["JOB_ID"] = job_id
-    env["NC_OUTPUT_DIR"] = str(nc_output_dir)
-    env["NC_LOG_DIR"] = str(nc_log_dir) if nc_log_dir else ""
+    env["OUTPUT_DIR"] = str(output_dir)
+    env["LIVE_LOG_DIR"] = str(live_log_dir) if live_log_dir else ""
 
     jlog.info("[hook] running POST_SYNC_HOOK_CMD for job %s", job_id)
     try:
@@ -455,7 +455,7 @@ def run_post_sync_hook(
 
 def start_job(
     script_dir: Path,
-    nc_output_dir: Path,
+    output_dir: Path,
     task_prompt_file: Path,
     state_dir: Path,
     job_id: str,
@@ -463,7 +463,7 @@ def start_job(
     *,
     work_dir: Path,
     log_dir: Path,
-    nc_log_dir: Path | None,
+    live_log_dir: Path | None,
     log_sync_seconds: int,
     keep_work_dir: str,
     post_sync_hook_cmd: str,
@@ -552,8 +552,8 @@ def start_job(
     synced_offsets: dict[str, int] = {}
     synced_zips: set[str] = set()
     work_logs_dir = job_tmp / "logs"
-    nc_log_path = nc_log_dir / f"{job_id}.log" if nc_log_dir else None
-    nc_status_path = nc_log_dir / f"{job_id}.status" if nc_log_dir else None
+    live_log_path = live_log_dir / f"{job_id}.log" if live_log_dir else None
+    live_status_path = live_log_dir / f"{job_id}.status" if live_log_dir else None
 
     while proc.poll() is None:
         time.sleep(log_sync_seconds)
@@ -565,16 +565,16 @@ def start_job(
         iter_count = len(list(work_logs_dir.glob("iter-*.log"))) if work_logs_dir.is_dir() else 0
         max_iter = env.get("MAX_ITERATIONS", "8")
 
-        if nc_log_path:
+        if live_log_path:
             try:
-                sync_iter_logs(work_logs_dir, nc_log_path, synced_offsets, jlog)
+                sync_iter_logs(work_logs_dir, live_log_path, synced_offsets, jlog)
             except OSError as e:
                 jlog.warning("[sync] log sync error: %s", e)
 
-        if nc_status_path:
+        if live_status_path:
             try:
-                write_nc_status(
-                    nc_status_path,
+                write_live_status(
+                    live_status_path,
                     "running",
                     f"iter {iter_count}/{max_iter} | elapsed {elapsed_str}",
                 )
@@ -583,7 +583,7 @@ def start_job(
 
         # Sync output zips mid-run (for zip-chain crash safety)
         try:
-            sync_output_zips(job_output, nc_output_dir, synced_zips, jlog)
+            sync_output_zips(job_output, output_dir, synced_zips, jlog)
         except OSError as e:
             jlog.warning("[sync] output sync error: %s", e)
 
@@ -594,19 +594,19 @@ def start_job(
     jlog.info("[job] Container exited (rc=%d, elapsed=%s)", rc, elapsed_str)
 
     # 6. Final sync
-    if nc_log_path:
+    if live_log_path:
         try:
-            sync_iter_logs(work_logs_dir, nc_log_path, synced_offsets, jlog)
+            sync_iter_logs(work_logs_dir, live_log_path, synced_offsets, jlog)
         except OSError as e:
             jlog.warning("[sync] final log sync error: %s", e)
 
     try:
-        sync_output_zips(job_output, nc_output_dir, synced_zips, jlog)
-        sync_output_status_files(job_output, nc_output_dir, jlog)
+        sync_output_zips(job_output, output_dir, synced_zips, jlog)
+        sync_output_status_files(job_output, output_dir, jlog)
     except OSError as e:
         jlog.warning("[sync] final output sync error: %s", e)
 
-    # Determine final status for Nextcloud status file
+    # Determine final status
     iter_count = len(list(work_logs_dir.glob("iter-*.log"))) if work_logs_dir.is_dir() else 0
     worker_status: str | None = None
     worker_status_file = job_output / f"{job_id}.status"
@@ -630,9 +630,9 @@ def start_job(
             elapsed_str,
             worker_status or "unknown",
         )
-        if nc_status_path:
+        if live_status_path:
             try:
-                write_nc_status(nc_status_path, "done", f"{iter_count} iterations, {elapsed_str}")
+                write_live_status(live_status_path, "done", f"{iter_count} iterations, {elapsed_str}")
             except OSError:
                 pass
     else:
@@ -656,12 +656,12 @@ def start_job(
             elapsed_str,
             worker_status or "unknown",
         )
-        if nc_status_path:
+        if live_status_path:
             try:
                 detail = f"iter {iter_count}, {elapsed_str}"
                 if worker_status:
                     detail = f"{detail}, worker_status={worker_status}"
-                write_nc_status(nc_status_path, f"failed (rc={rc})", detail)
+                write_live_status(live_status_path, f"failed (rc={rc})", detail)
             except OSError:
                 pass
 
@@ -669,8 +669,8 @@ def start_job(
         post_sync_hook_cmd,
         post_sync_hook_timeout_seconds,
         job_id=job_id,
-        nc_output_dir=nc_output_dir,
-        nc_log_dir=nc_log_dir,
+        output_dir=output_dir,
+        live_log_dir=live_log_dir,
         jlog=jlog,
     )
 
@@ -728,14 +728,14 @@ def main() -> None:
     env_file = Path(os.environ.get("ENV_FILE", str(script_dir / ".env")))
     load_env_file(env_file)
 
-    input_dir = Path(os.environ.get("INPUT_DIR", "/srv/nextcloud/night_worker/input"))
-    nc_output_dir = Path(os.environ.get("OUTPUT_DIR", "/srv/nextcloud/night_worker/output"))
+    input_dir = Path(os.environ.get("INPUT_DIR", str(script_dir / "input")))
+    output_dir = Path(os.environ.get("OUTPUT_DIR", str(script_dir / "output")))
     state_dir = Path(os.environ.get("STATE_DIR", str(script_dir / ".state")))
     task_prompt_file = Path(os.environ.get("TASK_PROMPT_FILE", str(script_dir / "task_prompt.txt")))
     work_dir = Path(os.environ.get("WORK_DIR", str(script_dir / "work")))
     log_dir = Path(os.environ.get("LOG_DIR", str(script_dir / "logs")))
-    nc_log_dir_raw = os.environ.get("NEXTCLOUD_LOG_DIR", "").strip()
-    nc_log_dir = Path(nc_log_dir_raw) if nc_log_dir_raw else None
+    live_log_dir_raw = os.environ.get("LIVE_LOG_DIR", "").strip() or os.environ.get("NEXTCLOUD_LOG_DIR", "").strip()
+    live_log_dir = Path(live_log_dir_raw) if live_log_dir_raw else None
     log_sync_seconds = env_int("LOG_SYNC_SECONDS", 10)
     keep_work_dir = os.environ.get("KEEP_WORK_DIR", "on_failure").strip().lower()
     post_sync_hook_cmd = os.environ.get("POST_SYNC_HOOK_CMD", "").strip()
@@ -755,7 +755,7 @@ def main() -> None:
 
     for path in [
         input_dir,
-        nc_output_dir,
+        output_dir,
         state_dir / "queue",
         state_dir / "running",
         state_dir / "done",
@@ -765,8 +765,8 @@ def main() -> None:
     ]:
         path.mkdir(parents=True, exist_ok=True)
 
-    if nc_log_dir:
-        nc_log_dir.mkdir(parents=True, exist_ok=True)
+    if live_log_dir:
+        live_log_dir.mkdir(parents=True, exist_ok=True)
 
     ensure_default_prompt(task_prompt_file)
     if trigger_path is not None or persistent_trigger_path is not None:
@@ -777,10 +777,10 @@ def main() -> None:
             trigger_path or "disabled",
             persistent_trigger_path or "disabled",
             input_dir,
-            nc_output_dir,
+            output_dir,
         )
     else:
-        _logger.info("[trigger] Ralph loop started. Input: %s  Output: %s", input_dir, nc_output_dir)
+        _logger.info("[trigger] Ralph loop started. Input: %s  Output: %s", input_dir, output_dir)
 
     while True:
         start_armed = trigger_path is not None and trigger_path.exists()
@@ -813,7 +813,7 @@ def main() -> None:
                     f"STRICT_SINGLE_ZIP_CONTRACT violation: versioned zip in input dir not allowed: {zip_path.name}"
                 )
 
-            latest_zip, latest_n = find_latest_version_zip(nc_output_dir, job_id)
+            latest_zip, latest_n = find_latest_version_zip(output_dir, job_id)
             input_zip_for_run = latest_zip or zip_path
             version_offset = latest_n
 
@@ -822,14 +822,14 @@ def main() -> None:
                     mark_persistent_trigger_handled(persistent_trigger_path, state_dir)
                 success = start_job(
                     script_dir,
-                    nc_output_dir,
+                    output_dir,
                     task_prompt_file,
                     state_dir,
                     job_id,
                     input_zip_for_run,
                     work_dir=work_dir,
                     log_dir=log_dir,
-                    nc_log_dir=nc_log_dir,
+                    live_log_dir=live_log_dir,
                     log_sync_seconds=log_sync_seconds,
                     keep_work_dir=keep_work_dir,
                     post_sync_hook_cmd=post_sync_hook_cmd,
@@ -885,14 +885,14 @@ def main() -> None:
                 try:
                     success = start_job(
                         script_dir,
-                        nc_output_dir,
+                        output_dir,
                         task_prompt_file,
                         state_dir,
                         claim_id,
                         zip_path,
                         work_dir=work_dir,
                         log_dir=log_dir,
-                        nc_log_dir=nc_log_dir,
+                        live_log_dir=live_log_dir,
                         log_sync_seconds=log_sync_seconds,
                         keep_work_dir=keep_work_dir,
                         post_sync_hook_cmd=post_sync_hook_cmd,

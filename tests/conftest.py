@@ -21,11 +21,11 @@ def job_dirs(tmp_path: Path) -> dict[str, Path]:
 
 
 @pytest.fixture
-def nc_dirs(tmp_path: Path) -> dict[str, Path]:
-    """Fake Nextcloud output and log dirs."""
+def sync_dirs(tmp_path: Path) -> dict[str, Path]:
+    """Output and live-log dirs for sync tests."""
     dirs = {
-        "output": tmp_path / "nc" / "output",
-        "logs": tmp_path / "nc" / "logs",
+        "output": tmp_path / "sync" / "output",
+        "logs": tmp_path / "sync" / "logs",
     }
     for d in dirs.values():
         d.mkdir(parents=True, exist_ok=True)
